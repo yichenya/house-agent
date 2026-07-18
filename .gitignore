@@ -1,0 +1,8 @@
+browser_profile/
+output/
+llm_config.json
+human_feedback.csv
+state.db
+.streamlit/secrets.toml
+chromium-1228/
+.idea/

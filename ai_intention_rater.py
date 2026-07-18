@@ -16,11 +16,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from state_store import StateStore
 
 APP_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = APP_DIR / "output"
 LLM_CONFIG_PATH = APP_DIR / "llm_config.json"
 HUMAN_FEEDBACK_PATH = APP_DIR / "human_feedback.csv"
+STATE_DB_PATH = APP_DIR / "state.db"
 GOVERNANCE_PATH = APP_DIR / "data_governance.json"
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 VALID_GRADES = {"A", "B", "C", "D", "X"}
@@ -86,14 +88,21 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
 
 def load_human_feedback_ids() -> set[str]:
     """读取销售已标注的误判评论，供重跑时重新进入人工复核。"""
-    if not HUMAN_FEEDBACK_PATH.exists():
-        return set()
-    with HUMAN_FEEDBACK_PATH.open(encoding="utf-8-sig", newline="") as file:
-        return {
+    feedback_ids: set[str] = set()
+    if HUMAN_FEEDBACK_PATH.exists():
+        with HUMAN_FEEDBACK_PATH.open(encoding="utf-8-sig", newline="") as file:
+            feedback_ids.update({
             str(row.get("comment_id", "")).strip()
             for row in csv.DictReader(file)
             if as_bool(row.get("sales_marked_wrong", False)) and str(row.get("comment_id", "")).strip()
-        }
+            })
+    store = StateStore(STATE_DB_PATH)
+    try:
+        feedback_ids.update(store.feedback_ids())
+    finally:
+        store.close()
+    LOGGER.info("已读取人工反馈：%s 条（本地 CSV 与数据库合并去重）", len(feedback_ids))
+    return feedback_ids
 
 
 def review_ratio_limit() -> float:
@@ -268,6 +277,12 @@ def export_results(rows: list[dict[str, Any]], source: Path) -> tuple[Path, Path
     limit = review_ratio_limit()
     if review_ratio > limit:
         LOGGER.warning("AI 人工复核比例 %.1f%% 超过 %.1f%%；按当前策略继续导出并入队", review_ratio * 100, limit * 100)
+    store = StateStore(STATE_DB_PATH)
+    try:
+        store.upsert_ai_ratings(rows)
+    finally:
+        store.close()
+    LOGGER.info("AI 评级已同步到状态台账：%s 条", len(rows))
     LOGGER.info("已导出：全量=%s，人工复核队列=%s", all_csv, review_csv)
     return all_json, all_csv, review_csv
 

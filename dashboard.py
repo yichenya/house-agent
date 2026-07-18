@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import csv
 import json
-import sqlite3
+import os
 from pathlib import Path
 
 import streamlit as st
+
+from state_store import StateStore
 
 
 APP_DIR = Path(__file__).resolve().parent
@@ -30,13 +32,21 @@ def read_csv(path: Path | None) -> list[dict[str, str]]:
 
 
 def database_counts() -> tuple[int, int]:
-    if not STATE_DB_PATH.exists():
-        return 0, 0
-    connection = sqlite3.connect(STATE_DB_PATH)
-    comments = connection.execute("SELECT COUNT(*) FROM comments").fetchone()[0]
-    videos = connection.execute("SELECT COUNT(DISTINCT video_id) FROM video_runs").fetchone()[0]
-    connection.close()
-    return int(comments), int(videos)
+    store = StateStore(STATE_DB_PATH)
+    try:
+        return store.counts()
+    finally:
+        store.close()
+
+
+def database_snapshot() -> tuple[int, int, list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    """云端优先读取 PostgreSQL；本地 SQLite 也可使用相同接口。"""
+    store = StateStore(STATE_DB_PATH)
+    try:
+        comments, videos = store.counts()
+        return comments, videos, store.ai_ratings(), store.customer_leads(), store.latest_video_runs()
+    finally:
+        store.close()
 
 
 def review_ratio(rows: list[dict[str, str]]) -> float:
@@ -46,6 +56,11 @@ def review_ratio(rows: list[dict[str, str]]) -> float:
 
 
 def save_feedback(comment_id: str, corrected_grade: str, note: str) -> None:
+    store = StateStore(STATE_DB_PATH)
+    try:
+        store.save_feedback(comment_id, corrected_grade, note)
+    finally:
+        store.close()
     rows = read_csv(FEEDBACK_PATH)
     row = {"comment_id": comment_id, "sales_marked_wrong": "true", "corrected_grade": corrected_grade, "note": note}
     rows = [item for item in rows if item.get("comment_id") != comment_id]
@@ -57,16 +72,18 @@ def save_feedback(comment_id: str, corrected_grade: str, note: str) -> None:
 
 
 st.set_page_config(page_title="购房评论线索试点", layout="wide")
+if "DATABASE_URL" in st.secrets:
+    os.environ["DATABASE_URL"] = str(st.secrets["DATABASE_URL"])
 st.title("购房评论线索试点看板")
-st.caption("本地运行。采集完成后依次执行规则、AI 和客户评分脚本，再在此查看结果。")
+st.caption("云端模式读取 Supabase 台账；采集与浏览器登录仍在本地电脑执行。")
 
-comments, videos = database_counts()
+comments, videos, db_ai_rows, db_lead_rows, db_stat_rows = database_snapshot()
 latest_ai = newest("ai_intention_rated_*.csv")
 latest_leads = newest("customer_leads_*.csv")
 latest_stats = newest("collection_video_stats_*.csv")
-ai_rows = read_csv(latest_ai)
-lead_rows = read_csv(latest_leads)
-stat_rows = read_csv(latest_stats)
+ai_rows = db_ai_rows or read_csv(latest_ai)
+lead_rows = db_lead_rows or read_csv(latest_leads)
+stat_rows = db_stat_rows or read_csv(latest_stats)
 
 left, middle, right, extra = st.columns(4)
 left.metric("台账唯一评论", comments)
@@ -89,8 +106,7 @@ with overview:
         st.info("尚未生成 AI 评级，或 AI 接口尚未成功调用。")
 
 with reviews:
-    review_path = newest("manual_review_queue_*.csv")
-    review_rows = read_csv(review_path)
+    review_rows = [row for row in ai_rows if str(row.get("needs_manual_review", "")).lower() == "true"]
     if review_rows:
         st.dataframe(review_rows, use_container_width=True, hide_index=True)
     else:
@@ -103,7 +119,7 @@ with reviews:
         if st.form_submit_button("保存反馈"):
             if comment_id.strip():
                 save_feedback(comment_id.strip(), corrected_grade, note.strip())
-                st.success("反馈已保存；重新运行 ai_intention_rater.py 后会进入复核逻辑。")
+                st.success("反馈已同步到数据库；重新运行 ai_intention_rater.py 后会进入复核逻辑。")
             else:
                 st.error("请填写评论 ID。")
 

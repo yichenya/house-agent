@@ -13,9 +13,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from state_store import StateStore
+
 
 APP_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = APP_DIR / "output"
+STATE_DB_PATH = APP_DIR / "state.db"
 GOVERNANCE_PATH = APP_DIR / "data_governance.json"
 LOG_FORMAT = "%(asctime)s | %(levelname)s | %(message)s"
 BEHAVIOR_POINTS = {
@@ -171,6 +174,12 @@ def export_leads(leads: list[dict[str, Any]], source: Path) -> tuple[Path, Path]
     limit = review_ratio_limit()
     if review_ratio > limit:
         LOGGER.warning("客户人工复核比例 %.1f%% 超过 %.1f%%；按当前策略继续导出并入队", review_ratio * 100, limit * 100)
+    store = StateStore(STATE_DB_PATH)
+    try:
+        store.upsert_customer_leads(leads)
+    finally:
+        store.close()
+    LOGGER.info("客户评分已同步到状态台账：%s 位客户", len(leads))
     LOGGER.info("已导出：客户评级=%s，人工复核=%s", csv_path, review_path)
     return csv_path, review_path
 

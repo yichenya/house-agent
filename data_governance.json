@@ -1,0 +1,7 @@
+{
+  "retention_days": 90,
+  "max_review_ratio": 0.2,
+  "min_inquiry_recall": 0.9,
+  "include_user_id_in_exports": true,
+  "operator_notice": "仅采集和处理已获授权账号及业务场景中的公开评论；上线前请由客户确认数据处理依据、保留期限和访问人员。"
+}

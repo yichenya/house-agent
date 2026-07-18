@@ -1,0 +1,6 @@
+comment,expected_is_inquiry,expected_grade,review_note
+多少钱一平,true,A,示例：明确询价
+预约周末看房,true,A,示例：明确看房
+这个项目怎么样,true,B,示例：咨询需求
+先收藏一下,false,C,示例：弱意向
+哈哈,false,D,示例：无效内容
