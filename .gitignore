@@ -6,3 +6,4 @@ state.db
 .streamlit/secrets.toml
 chromium-1228/
 .idea/
+__pycache__/
